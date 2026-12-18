@@ -60,9 +60,15 @@ app.use((req, res, next) => {
 // --------------------------------------------------------------------------
 app.post('/api/register', AuthController.register);
 app.post('/api/login', AuthController.login);
+app.post('/api/logout', AuthController.logout);
 app.get('/api/me', authenticateToken, AuthController.getProfile);
+app.put('/api/me', authenticateToken, AuthController.updateProfile);
+app.get('/api/addresses', authenticateToken, AuthController.getAddresses);
+app.post('/api/addresses', authenticateToken, AuthController.saveAddress);
+app.delete('/api/addresses/:id', authenticateToken, AuthController.deleteAddress);
 
-// Dish & Order API Routes
+// Restaurant, Dish & Order API Routes
+app.get('/api/restaurants', DishController.getRestaurants);
 app.get('/api/dishes', DishController.getDishes);
 app.post('/api/orders', authenticateToken, DishController.createOrder);
 app.get('/api/orders', authenticateToken, DishController.getOrders);
@@ -80,6 +86,18 @@ app.get('/register', (req, res) => {
 
 app.get('/dashboard', (req, res) => {
   res.sendFile(path.join(PUBLIC_DIR, 'dashboard.html'));
+});
+
+app.get('/orders', (req, res) => {
+  res.sendFile(path.join(PUBLIC_DIR, 'orders.html'));
+});
+
+app.get('/cart', (req, res) => {
+  res.sendFile(path.join(PUBLIC_DIR, 'cart.html'));
+});
+
+app.get('/profile', (req, res) => {
+  res.sendFile(path.join(PUBLIC_DIR, 'profile.html'));
 });
 
 // Root / Fallback route -> index.html

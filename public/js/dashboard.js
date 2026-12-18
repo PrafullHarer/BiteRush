@@ -1,317 +1,323 @@
 /**
- * dashboard.js — Controller for dashboard.html
- * Implements MongoDB data access, order history, cart management, and console logging consistent with login.js.
+ * dashboard.js — Controller for dashboard.html (Restaurants & Restaurant Menu Page)
+ * Uses shared helpers from common.js.
  */
 
-let cart = [];
+let restaurants = [];
 let dishes = [];
-let orders = [];
+let selectedRestaurantId = null;
+let activeFilter = 'all';
+let searchQuery = '';
+let vegOnlyInMenu = false;
+let pendingCartItem = null;
 
-document.addEventListener('DOMContentLoaded', () => {
-  console.log('[📊 Dashboard] Page loaded successfully.');
+document.addEventListener('DOMContentLoaded', async () => {
+  await checkAuthSession();
+  loadRestaurantsAndMenu();
+  updateBottomCartBadge();
 
-  // Check auth session
-  checkDashboardSession();
+  document.getElementById('backToRestaurantsBtn').addEventListener('click', backToRestaurants);
+  document.getElementById('conflictCancelBtn').addEventListener('click', closeConflictModal);
+  document.getElementById('conflictConfirmBtn').addEventListener('click', confirmReplaceCart);
 
-  // Fetch dishes and order history
-  fetchDishes();
-  fetchOrderHistory();
+  const searchInput = document.getElementById('menuSearchInput');
+  if (searchInput) {
+    searchInput.addEventListener('input', (e) => {
+      searchQuery = e.target.value.trim().toLowerCase();
+      renderRestaurants();
+    });
+  }
 
-  // Event Listeners
-  document.getElementById('cartBtn').addEventListener('click', toggleCart);
-  document.getElementById('closeCartBtn').addEventListener('click', toggleCart);
-  document.getElementById('orderNowBtn').addEventListener('click', placeOrder);
-  document.getElementById('logoutBtn').addEventListener('click', handleLogout);
+  document.querySelectorAll('.filter-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      document.querySelectorAll('.filter-pill').forEach((p) => p.classList.remove('active'));
+      pill.classList.add('active');
+      activeFilter = pill.dataset.filter || 'all';
+      renderRestaurants();
+    });
+  });
 });
 
-/**
- * Session Verification with /api/me
- */
-async function checkDashboardSession() {
-  const token = localStorage.getItem('auth_token');
-  if (!token) {
-    console.warn('[🔓 Session] No auth token found. Redirecting to login page...');
-    window.location.href = 'login.html';
+async function loadRestaurantsAndMenu() {
+  try {
+    const [restRes, dishRes] = await Promise.all([
+      fetch('/api/restaurants'),
+      fetch('/api/dishes')
+    ]);
+    const restData = await restRes.json();
+    const dishData = await dishRes.json();
+
+    if (restData.success && Array.isArray(restData.restaurants)) {
+      restaurants = restData.restaurants;
+    }
+
+    if (dishData.success && Array.isArray(dishData.dishes)) {
+      dishes = dishData.dishes;
+    }
+
+    renderRestaurants();
+  } catch (err) {
+    console.error('[Menu] Error loading restaurants & dishes:', err.message);
+  }
+}
+
+function getFilteredRestaurants() {
+  return restaurants.filter((r) => {
+    if (activeFilter === 'veg' && !r.isPureVeg) return false;
+    if (activeFilter === 'top-rated' && (r.rating || 0) < 4.5) return false;
+    if (activeFilter === 'fast' && !String(r.deliveryTime || '').includes('20-25')) return false;
+
+    if (searchQuery) {
+      const matchesRest =
+        r.name.toLowerCase().includes(searchQuery) ||
+        (r.cuisine || '').toLowerCase().includes(searchQuery) ||
+        (r.location || '').toLowerCase().includes(searchQuery);
+
+      const matchesDish = dishes.some(
+        (d) =>
+          String(d.restaurantId) === String(r._id) &&
+          (d.name.toLowerCase().includes(searchQuery) || (d.category || '').toLowerCase().includes(searchQuery))
+      );
+
+      return matchesRest || matchesDish;
+    }
+
+    return true;
+  });
+}
+
+function renderRestaurants() {
+  const grid = document.getElementById('restaurantsGrid');
+  const countEl = document.getElementById('restaurantCount');
+  if (!grid) return;
+
+  const filtered = getFilteredRestaurants();
+  if (countEl) {
+    countEl.textContent = `${filtered.length} restaurant${filtered.length === 1 ? '' : 's'}`;
+  }
+
+  if (filtered.length === 0) {
+    grid.innerHTML = `<div class="no-orders">No restaurants match "${searchQuery || activeFilter}".</div>`;
     return;
   }
 
-  // Pre-populate username from cached user data immediately for smooth UI
-  const cachedUserStr = localStorage.getItem('auth_user');
-  if (cachedUserStr) {
-    try {
-      const cached = JSON.parse(cachedUserStr);
-      const pillName = document.getElementById('userPillName');
-      if (pillName && cached && cached.fullname) {
-        pillName.textContent = cached.fullname.split(' ')[0];
-      }
-    } catch (e) {}
-  }
-
-  console.log('[🔑 Session] Auth token found. Verifying session with server...');
-
-  try {
-    const response = await fetch('/api/me', {
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-
-    if (response.ok) {
-      const data = await response.json();
-      const user = data.user;
-      console.log(`[✅ Session] Verified! Welcome back, ${user.fullname}.`);
-      
-      const pillName = document.getElementById('userPillName');
-      if (pillName && user) {
-        pillName.textContent = user.fullname.split(' ')[0];
-      }
-      localStorage.setItem('auth_user', JSON.stringify(user));
-    } else if (response.status === 401 || response.status === 403) {
-      console.warn('[⚠️ Session] Token expired or invalid. Clearing session...');
-      localStorage.removeItem('auth_token');
-      localStorage.removeItem('auth_user');
-      window.location.href = 'login.html';
-    } else {
-      console.warn(`[⚠️ Session] Server response: ${response.status}. Maintaining local session.`);
-    }
-  } catch (err) {
-    console.warn('[⚠️ Session] Verification network error. Session preserved:', err.message);
-  }
-}
-
-/**
- * Fetch Popular Dishes from MongoDB API
- */
-async function fetchDishes() {
-  console.log('[📥 Dishes] Fetching popular dishes from MongoDB API...');
-  try {
-    const res = await fetch('/api/dishes');
-    const data = await res.json();
-    if (data.success && data.dishes) {
-      dishes = data.dishes;
-      console.log(`[✅ Dishes] Loaded ${dishes.length} dishes successfully.`);
-      renderDishes(dishes);
-    }
-  } catch (err) {
-    console.error('[❌ Dishes] Error fetching dishes:', err.message);
-  }
-}
-
-/**
- * Render Dish List
- */
-function renderDishes(dishList) {
-  const container = document.getElementById('dishesList');
-  if (!container) return;
-
-  container.innerHTML = dishList.map(dish => `
-    <div class="dish-card">
-      <div class="dish-left">
-        <span class="dish-emoji">${dish.emoji || '🍕'}</span>
-        <span class="dish-name">${dish.name}</span>
-      </div>
-      <div class="dish-right">
-        <span class="dish-price">$${dish.price.toFixed(2)}</span>
-        <button class="add-btn" onclick="addToCart('${dish._id}')">Add to Order</button>
-      </div>
-    </div>
-  `).join('');
-}
-
-/**
- * Fetch Order History from MongoDB API
- */
-async function fetchOrderHistory() {
-  const token = localStorage.getItem('auth_token');
-  if (!token) return;
-
-  console.log('[📦 Orders] Fetching user order history from MongoDB...');
-  try {
-    const res = await fetch('/api/orders', {
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    const data = await res.json();
-
-    if (data.success && data.orders) {
-      orders = data.orders;
-      console.log(`[✅ Orders] Fetched ${orders.length} historical orders.`);
-      renderOrderHistory(orders);
-    }
-  } catch (err) {
-    console.error('[❌ Orders] Failed to fetch order history:', err.message);
-  }
-}
-
-/**
- * Render Order History List
- */
-function renderOrderHistory(orderList) {
-  const container = document.getElementById('ordersContainer');
-  if (!container) return;
-
-  if (orderList.length === 0) {
-    container.innerHTML = `<div class="no-orders">No previous orders found. Place your first order above!</div>`;
-    return;
-  }
-
-  container.innerHTML = orderList.map(order => {
-    const itemsSummary = order.items
-      ? order.items.map(i => `${i.name} x${i.quantity || 1}`).join(', ')
-      : 'Meal Item';
-    const dateStr = order.createdAt ? new Date(order.createdAt).toLocaleDateString() : 'Recent';
-    const orderId = order._id ? `BR-${order._id.substring(order._id.length - 6).toUpperCase()}` : 'BR-ORDER';
-
+  grid.innerHTML = filtered.map((r) => {
+    const isSelected = String(r._id) === String(selectedRestaurantId);
+    const bannerImg = r.image
+      ? `<img src="${r.image}" alt="${r.name}" class="restaurant-photo" loading="lazy" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">`
+      : '';
     return `
-      <div class="order-card">
-        <div class="order-card-header">
-          <span class="order-id">${orderId} · ${dateStr}</span>
-          <span class="order-status-badge">${order.status || 'Placed'}</span>
+      <div class="restaurant-card ${isSelected ? 'active' : ''}" onclick="selectRestaurant('${r._id}')" role="button" tabindex="0">
+        <div class="restaurant-banner">
+          ${bannerImg}
+          <span class="restaurant-emoji" style="${r.image ? 'display:none;' : ''}">${r.emoji || '🍽️'}</span>
+          <div class="banner-scrim"></div>
+          ${r.offer ? `<span class="restaurant-offer">${r.offer}</span>` : ''}
+          ${r.isPureVeg ? `<span class="pure-veg-tag">PURE VEG</span>` : ''}
         </div>
-        <div class="order-card-body">
-          <span class="order-items-text">${itemsSummary}</span>
-          <span class="order-total-text">$${(order.totalAmount || 0).toFixed(2)}</span>
+        <div class="restaurant-body">
+          <div class="restaurant-title-row">
+            <h3 class="restaurant-name">${r.name}</h3>
+            <span class="rating-badge">★ ${Number(r.rating || 4.5).toFixed(1)}</span>
+          </div>
+          <div class="restaurant-meta-row">
+            <span>🕒 ${r.deliveryTime || '25-30 mins'}</span>
+            <span>•</span>
+            <span>${formatRupees(r.priceForTwo || 400)} for two</span>
+          </div>
+          <p class="restaurant-cuisine">${r.cuisine}</p>
+          <p class="restaurant-location">📍 ${r.location || 'City Center'}</p>
         </div>
       </div>
     `;
   }).join('');
 }
 
-/**
- * Add Dish to Cart
- */
+function selectRestaurant(restaurantId) {
+  selectedRestaurantId = restaurantId;
+  vegOnlyInMenu = false;
+
+  document.getElementById('discoveryBar').classList.add('hidden');
+  document.getElementById('restaurantsSection').classList.add('hidden');
+  document.getElementById('menuSection').classList.remove('hidden');
+
+  renderMenu();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function backToRestaurants() {
+  selectedRestaurantId = null;
+  document.getElementById('menuSection').classList.add('hidden');
+  document.getElementById('discoveryBar').classList.remove('hidden');
+  document.getElementById('restaurantsSection').classList.remove('hidden');
+  renderRestaurants();
+}
+
+function toggleVegInMenu() {
+  vegOnlyInMenu = !vegOnlyInMenu;
+  renderMenu();
+}
+
+function renderMenu() {
+  const banner = document.getElementById('activeRestaurantBanner');
+  const container = document.getElementById('dishesList');
+  if (!container || !banner) return;
+
+  const restaurant = restaurants.find((r) => String(r._id) === String(selectedRestaurantId));
+  if (!restaurant) return;
+
+  let menuDishes = dishes.filter((d) => String(d.restaurantId) === String(restaurant._id));
+  if (menuDishes.length === 0) {
+    menuDishes = dishes.filter((d) => d.restaurantName === restaurant.name);
+  }
+
+  if (vegOnlyInMenu || activeFilter === 'veg') {
+    menuDishes = menuDishes.filter((d) => d.isVeg !== false);
+  }
+
+  const restImg = restaurant.image
+    ? `<img src="${restaurant.image}" alt="${restaurant.name}" class="menu-rest-photo" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-block';">`
+    : '';
+
+  banner.innerHTML = `
+    <div class="menu-rest-main">
+      <div class="menu-rest-title-group">
+        ${restImg}
+        <span class="menu-rest-emoji" style="${restaurant.image ? 'display:none;' : ''}">${restaurant.emoji || '🍽️'}</span>
+        <div>
+          <h2 class="menu-rest-name">${restaurant.name}</h2>
+          <p class="menu-rest-cuisine">${restaurant.cuisine} · ${restaurant.location || 'City Center'}</p>
+        </div>
+      </div>
+      <div class="menu-rest-stats">
+        <span class="rating-badge">★ ${Number(restaurant.rating || 4.5).toFixed(1)}</span>
+        <span class="menu-stat-pill">🕒 ${restaurant.deliveryTime || '25-30 mins'}</span>
+        <span class="menu-stat-pill">${formatRupees(restaurant.priceForTwo || 400)} for two</span>
+      </div>
+    </div>
+    <div class="menu-controls-row">
+      <span class="menu-dish-count">${menuDishes.length} Dish${menuDishes.length === 1 ? '' : 'es'} Available</span>
+      <button type="button" class="veg-toggle-btn ${vegOnlyInMenu ? 'active' : ''}" onclick="toggleVegInMenu()">
+        <span class="veg-dot veg"></span> Veg Only
+      </button>
+    </div>
+  `;
+
+  if (menuDishes.length === 0) {
+    container.innerHTML = `<div class="no-orders">No dishes match your current filter in ${restaurant.name}.</div>`;
+    return;
+  }
+
+  container.innerHTML = menuDishes.map((dish) => {
+    const vegClass = dish.isVeg === false ? 'non-veg' : 'veg';
+    const dishImg = dish.image
+      ? `<img src="${dish.image}" alt="${dish.name}" class="dish-photo" loading="lazy" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">`
+      : '';
+
+    return `
+      <div class="dish-card" data-dish-id="${dish._id}">
+        <div class="dish-top-row">
+          <div class="dish-left">
+            <div class="dish-thumb">
+              ${dishImg}
+              <span class="dish-emoji" style="${dish.image ? 'display:none;' : ''}">${dish.emoji || '🍛'}</span>
+            </div>
+            <div class="dish-info">
+              <div class="dish-name-row">
+                <span class="veg-indicator ${vegClass}" title="${dish.isVeg === false ? 'Non-Veg' : 'Veg'}"></span>
+                <span class="dish-name">${dish.name}</span>
+              </div>
+              <span class="dish-category">${dish.category || 'Recommended'}</span>
+              ${dish.description ? `<p class="dish-desc">${dish.description}</p>` : ''}
+            </div>
+          </div>
+          <div class="dish-right">
+            <span class="dish-price">${formatRupees(dish.price)}</span>
+            <button class="add-btn" type="button" onclick="addToCart('${dish._id}')">ADD +</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
 function addToCart(dishId) {
-  const dish = dishes.find(d => d._id === dishId);
+  const dish = dishes.find((d) => String(d._id) === String(dishId));
   if (!dish) return;
 
-  console.log(`[🛒 Cart] Adding item to cart: ${dish.name} ($${dish.price})`);
+  const restaurant = restaurants.find((r) => String(r._id) === String(dish.restaurantId));
+  const restaurantId = String(dish.restaurantId || (restaurant && restaurant._id) || '');
+  const restaurantName = dish.restaurantName || (restaurant && restaurant.name) || 'BiteRush';
 
-  const existing = cart.find(item => item.dishId === dishId);
+  const cart = getCart();
+  if (cart.length > 0) {
+    const currentRestId = String(cart[0].restaurantId || '');
+    const currentRestName = cart[0].restaurantName || 'another restaurant';
+    const isDifferentRestaurant =
+      (currentRestId && restaurantId && currentRestId !== restaurantId) ||
+      currentRestName !== restaurantName;
+
+    if (isDifferentRestaurant) {
+      pendingCartItem = {
+        dishId: dish._id,
+        restaurantId,
+        restaurantName,
+        name: dish.name,
+        price: dish.price,
+        quantity: 1
+      };
+      showConflictModal(currentRestName, restaurantName);
+      return;
+    }
+  }
+
+  commitAddToCart({
+    dishId: dish._id,
+    restaurantId,
+    restaurantName,
+    name: dish.name,
+    price: dish.price,
+    quantity: 1
+  });
+}
+
+function commitAddToCart(newItem) {
+  const cart = getCart();
+  const existing = cart.find(
+    (item) => String(item.dishId) === String(newItem.dishId)
+  );
   if (existing) {
     existing.quantity += 1;
   } else {
-    cart.push({
-      dishId: dish._id,
-      name: dish.name,
-      price: dish.price,
-      quantity: 1
-    });
+    cart.push(newItem);
   }
 
-  updateCartUI();
-  showToast(`Added ${dish.name} to order!`);
+  saveCart(cart);
+  showToast(`Added ${newItem.name} from ${newItem.restaurantName}`);
 }
 
-/**
- * Update Cart UI
- */
-function updateCartUI() {
-  const cartCount = document.getElementById('cartCount');
-  const cartItems = document.getElementById('cartItems');
-  const cartTotal = document.getElementById('cartTotal');
+function showConflictModal(currentRestName, newRestName) {
+  const modal = document.getElementById('cartConflictModal');
+  const msg = document.getElementById('conflictModalMessage');
+  if (msg) {
+    msg.textContent = `Your cart contains items from ${currentRestName}. Would you like to reset your cart for adding items from ${newRestName}?`;
+  }
+  if (modal) modal.classList.remove('hidden');
+}
 
-  const totalCount = cart.reduce((sum, item) => sum + item.quantity, 0);
-  const totalPrice = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+function closeConflictModal() {
+  pendingCartItem = null;
+  const modal = document.getElementById('cartConflictModal');
+  if (modal) modal.classList.add('hidden');
+}
 
-  cartCount.textContent = totalCount;
-  cartTotal.textContent = `$${totalPrice.toFixed(2)}`;
-
-  if (cart.length === 0) {
-    cartItems.innerHTML = '<p style="color: var(--text-muted); text-align: center; font-size: 0.88rem;">Your cart is empty.</p>';
+function confirmReplaceCart() {
+  if (!pendingCartItem) {
+    closeConflictModal();
     return;
   }
-
-  cartItems.innerHTML = cart.map(item => `
-    <div class="cart-item">
-      <span>${item.name} x${item.quantity}</span>
-      <span>$${(item.price * item.quantity).toFixed(2)}</span>
-    </div>
-  `).join('');
-}
-
-/**
- * Toggle Cart Drawer Panel
- */
-function toggleCart() {
-  const panel = document.getElementById('cartPanel');
-  panel.classList.toggle('hidden');
-  console.log(`[🛒 Cart] Cart drawer toggled. Hidden: ${panel.classList.contains('hidden')}`);
-}
-
-/**
- * Place Order to MongoDB
- */
-async function placeOrder() {
-  if (cart.length === 0) {
-    console.warn('[⚠️ Order] Cannot place order with empty cart.');
-    showToast('Your cart is empty!');
-    return;
-  }
-
-  const token = localStorage.getItem('auth_token');
-  if (!token) {
-    console.warn('[⚠️ Order] User not authenticated.');
-    showToast('Please log in to place an order.');
-    setTimeout(() => { window.location.href = 'login.html'; }, 1000);
-    return;
-  }
-
-  const totalPrice = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-
-  console.log(`[📤 Order] Submitting order for ${cart.length} items. Total: $${totalPrice.toFixed(2)}`);
-
-  try {
-    const res = await fetch('/api/orders', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        items: cart,
-        totalAmount: totalPrice
-      })
-    });
-
-    if (res.status === 401 || res.status === 403) {
-      showToast('Session expired. Please log in again.');
-      localStorage.removeItem('auth_token');
-      localStorage.removeItem('auth_user');
-      setTimeout(() => { window.location.href = 'login.html'; }, 1200);
-      return;
-    }
-
-    const data = await res.json();
-    if (data.success) {
-      console.log('[✅ Order] Order placed successfully in MongoDB!');
-      showToast('🎉 Order placed successfully!');
-      cart = [];
-      updateCartUI();
-      document.getElementById('cartPanel').classList.add('hidden');
-      fetchOrderHistory(); // Refresh order history list
-    } else {
-      console.error('[❌ Order Failed]', data.message);
-      showToast('Error: ' + data.message);
-    }
-  } catch (err) {
-    console.error('[❌ Order Error] Failed to reach server:', err.message);
-    showToast('Failed to connect to server.');
-  }
-}
-
-/**
- * Show Toast Notification
- */
-function showToast(message) {
-  const toast = document.getElementById('toast');
-  toast.textContent = message;
-  toast.classList.remove('hidden');
-  setTimeout(() => toast.classList.add('hidden'), 3000);
-}
-
-/**
- * Sign Out & Clear Session
- */
-function handleLogout() {
-  console.log('[🚪 Logout] Clearing authentication token & redirecting to login page...');
-  localStorage.removeItem('auth_token');
-  localStorage.removeItem('auth_user');
-  window.location.href = 'login.html';
+  const itemToAdd = pendingCartItem;
+  saveCart([]);
+  closeConflictModal();
+  commitAddToCart(itemToAdd);
 }

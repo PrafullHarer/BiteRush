@@ -40,6 +40,12 @@
   box-sizing: border-box;
 }
 
+html,
+body {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
 body {
   font-family: var(--font-family);
   background-color: var(--bg-color);
@@ -277,6 +283,8 @@ label {
 
 input[type="text"],
 input[type="email"],
+input[type="tel"],
+input[type="number"],
 input[type="password"] {
   width: 100%;
   background: var(--input-bg);
@@ -615,12 +623,103 @@ input::placeholder {
   display: none !important;
 }
 
+/* BiteRush Auth Enhancements */
+.auth-brand-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  background: #141414;
+  border: 1px solid var(--card-border);
+  padding: 4px 12px;
+  border-radius: 999px;
+  margin-bottom: 12px;
+}
+
+.demo-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 14px;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.demo-divider::before,
+.demo-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--card-border);
+}
+
+.demo-btn {
+  width: 100%;
+  background: transparent;
+  color: var(--text-secondary);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.demo-btn:hover {
+  border-color: var(--card-hover-border);
+  color: var(--text-primary);
+  background: #141414;
+}
+
+.match-hint {
+  display: block;
+  font-size: 0.76rem;
+  margin-top: 6px;
+  color: var(--text-muted);
+}
+
+.match-hint.valid {
+  color: #4ade80;
+}
+
+.match-hint.invalid {
+  color: #f87171;
+}
+
 /* Responsive */
 @media (max-width: 480px) {
-  body {
-    padding: 16px;
+  html,
+body {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
+body {
+    padding: 14px;
+    align-items: flex-start;
+  }
+  .app-container {
+    margin: 12px auto;
   }
   .auth-card {
-    padding: 28px 20px;
+    padding: 24px 18px;
+    border-radius: 12px;
+  }
+  .brand-title {
+    font-size: 1.35rem;
+  }
+  .input-wrapper input {
+    font-size: 16px;
+    min-height: 46px;
+  }
+  .submit-btn {
+    min-height: 46px;
+    font-size: 0.95rem;
   }
 }
